@@ -17,6 +17,8 @@ received = {p: 0 for p in PEERS}
 lamport = 0
 vector = {n: 0 for n in [NODE_ID, *PEERS]}
 log = []
+shown = {n: 0 for n in vector}
+waiting = []
 
 
 def send(peer, kind, data):
@@ -60,18 +62,34 @@ def say(text):
     global lamport
     lamport += 1
     vector[NODE_ID] += 1
-    message = {"text": text, "from": NODE_ID, "lamport": lamport, "vc": dict(vector)}
+    message = {"text": text, "from": NODE_ID, "lamport": lamport, "vc": dict(vector), "seen": dict(shown)}
     log.append(message)
+    shown[NODE_ID] += 1
     broadcast("chat", message)
 
 
 def on_chat(peer, message):
+    waiting.append(message)
+    while True:
+        ready = next((m for m in waiting if can_show(m)), None)
+        if ready is None:
+            return
+        waiting.remove(ready)
+        show(ready)
+
+
+def can_show(message):
+    return all(shown[node] >= count for node, count in message["seen"].items())
+
+
+def show(message):
     global lamport
     lamport = max(lamport, message["lamport"]) + 1
     for node, count in message["vc"].items():
         vector[node] = max(vector[node], count)
     vector[NODE_ID] += 1
     log.append(message)
+    shown[message["from"]] += 1
 
 
 HANDLERS = {"chat": on_chat}

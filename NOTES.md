@@ -1,6 +1,6 @@
 # Notes
 
-Team: madi-droid, Partner Name
+Team: Zulpykhar Madiyar, Dinmukhammed Abdiyev
 
 **How to run my image:**
 

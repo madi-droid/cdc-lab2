@@ -15,6 +15,7 @@ sent = {p: 0 for p in PEERS}
 received = {p: 0 for p in PEERS}
 
 lamport = 0
+vector = {n: 0 for n in [NODE_ID, *PEERS]}
 log = []
 
 
@@ -58,7 +59,8 @@ def receive(peer, items):
 def say(text):
     global lamport
     lamport += 1
-    message = {"text": text, "from": NODE_ID, "lamport": lamport}
+    vector[NODE_ID] += 1
+    message = {"text": text, "from": NODE_ID, "lamport": lamport, "vc": dict(vector)}
     log.append(message)
     broadcast("chat", message)
 
@@ -66,6 +68,9 @@ def say(text):
 def on_chat(peer, message):
     global lamport
     lamport = max(lamport, message["lamport"]) + 1
+    for node, count in message["vc"].items():
+        vector[node] = max(vector[node], count)
+    vector[NODE_ID] += 1
     log.append(message)
 
 

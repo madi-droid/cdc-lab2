@@ -169,18 +169,19 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(status, answer)
 
     def do_POST(self):
-        body = self.body()
-        with lock:
-            status, answer = self.post(body)
-        self.reply(status, answer)
+        self.change(self.post)
 
     def do_PUT(self):
-        body = self.body()
-        if not self.path.startswith("/kv/"):
-            return self.reply(404, {"error": "not found"})
-        with lock:
-            put(self.path.removeprefix("/kv/"), body["value"], body.get("context") or {})
-        self.reply(200, {"ok": True})
+        self.change(self.put)
+
+    def change(self, action):
+        try:
+            body = self.body()
+            with lock:
+                status, answer = action(body)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            status, answer = 400, {"error": "bad request"}
+        self.reply(status, answer)
 
     def get(self):
         if self.path == "/health":
@@ -215,6 +216,12 @@ class Handler(BaseHTTPRequestHandler):
             start_snapshot(sid)
             return 200, {"id": sid}
         return 404, {"error": "not found"}
+
+    def put(self, body):
+        if not self.path.startswith("/kv/"):
+            return 404, {"error": "not found"}
+        put(self.path.removeprefix("/kv/"), body["value"], body.get("context") or {})
+        return 200, {"ok": True}
 
     def log_message(self, *args):
         pass

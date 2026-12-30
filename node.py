@@ -20,6 +20,9 @@ log = []
 shown = {n: 0 for n in vector}
 waiting = []
 
+store = {}
+writes = {}
+
 
 def send(peer, kind, data):
     sent[peer] += 1
@@ -92,7 +95,30 @@ def show(message):
     shown[message["from"]] += 1
 
 
-HANDLERS = {"chat": on_chat}
+def covers(x, y):
+    return all(x.get(node, 0) >= count for node, count in y.items())
+
+
+def put(key, value, context):
+    # the counter must grow even if the client sends an old context
+    writes[key] = max(writes.get(key, 0), context.get(NODE_ID, 0)) + 1
+    version = {"value": value, "vc": {**context, NODE_ID: writes[key]}}
+    add_version(key, version)
+    broadcast("write", {"key": key, "version": version})
+
+
+def add_version(key, new):
+    versions = store.setdefault(key, [])
+    if any(covers(old["vc"], new["vc"]) for old in versions):
+        return
+    store[key] = [old for old in versions if not covers(new["vc"], old["vc"])] + [new]
+
+
+def on_write(peer, data):
+    add_version(data["key"], data["version"])
+
+
+HANDLERS = {"chat": on_chat, "write": on_write}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -118,11 +144,21 @@ class Handler(BaseHTTPRequestHandler):
             status, answer = self.post(body)
         self.reply(status, answer)
 
+    def do_PUT(self):
+        body = self.body()
+        if not self.path.startswith("/kv/"):
+            return self.reply(404, {"error": "not found"})
+        with lock:
+            put(self.path.removeprefix("/kv/"), body["value"], body.get("context") or {})
+        self.reply(200, {"ok": True})
+
     def get(self):
         if self.path == "/health":
             return 200, {"node": NODE_ID}
         if self.path == "/log":
             return 200, {"messages": list(log)}
+        if self.path.startswith("/kv/"):
+            return 200, {"versions": store.get(self.path.removeprefix("/kv/"), [])}
         return 404, {"error": "not found"}
 
     def post(self, body):

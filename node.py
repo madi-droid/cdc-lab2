@@ -3,6 +3,7 @@ import os
 import threading
 import time
 import urllib.request
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 NODE_ID = os.environ["NODE_ID"]
@@ -22,6 +23,9 @@ waiting = []
 
 store = {}
 writes = {}
+
+balance = 1000
+snapshots = {}
 
 
 def send(peer, kind, data):
@@ -118,7 +122,33 @@ def on_write(peer, data):
     add_version(data["key"], data["version"])
 
 
-HANDLERS = {"chat": on_chat, "write": on_write}
+def transfer(peer, amount):
+    global balance
+    balance -= amount
+    send(peer, "money", amount)
+
+
+def on_money(peer, amount):
+    global balance
+    balance += amount
+    for snapshot in snapshots.values():
+        if peer in snapshot["open"]:
+            snapshot["in_flight"][peer].append(amount)
+
+
+def start_snapshot(sid):
+    snapshots[sid] = {"balance": balance, "in_flight": {p: [] for p in PEERS}, "open": set(PEERS)}
+    broadcast("marker", sid)
+
+
+def on_marker(peer, sid):
+    if sid not in snapshots:
+        start_snapshot(sid)
+    # everything sent before the marker has already arrived on this channel
+    snapshots[sid]["open"].discard(peer)
+
+
+HANDLERS = {"chat": on_chat, "write": on_write, "money": on_money, "marker": on_marker}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -159,6 +189,13 @@ class Handler(BaseHTTPRequestHandler):
             return 200, {"messages": list(log)}
         if self.path.startswith("/kv/"):
             return 200, {"versions": store.get(self.path.removeprefix("/kv/"), [])}
+        if self.path == "/balance":
+            return 200, {"balance": balance}
+        if self.path.startswith("/snapshot/"):
+            snapshot = snapshots.get(self.path.removeprefix("/snapshot/"))
+            if snapshot:
+                return 200, {"done": not snapshot["open"], "balance": snapshot["balance"],
+                             "in_flight": {p: list(x) for p, x in snapshot["in_flight"].items()}}
         return 404, {"error": "not found"}
 
     def post(self, body):
@@ -168,6 +205,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/say":
             say(body["text"])
             return 200, {"ok": True}
+        if self.path == "/transfer":
+            if body["to"] not in PEERS or not 0 < body["amount"] <= balance:
+                return 400, {"error": "bad transfer"}
+            transfer(body["to"], body["amount"])
+            return 200, {"ok": True}
+        if self.path == "/snapshot":
+            sid = uuid.uuid4().hex
+            start_snapshot(sid)
+            return 200, {"id": sid}
         return 404, {"error": "not found"}
 
     def log_message(self, *args):

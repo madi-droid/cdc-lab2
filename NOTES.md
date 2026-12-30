@@ -1,6 +1,6 @@
 # Notes
 
-Team: madi-droid (solo)
+Team: madi-droid, Partner Name
 
 **How to run my image:**
 
